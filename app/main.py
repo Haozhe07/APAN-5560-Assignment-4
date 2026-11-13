@@ -1,10 +1,13 @@
-"""FastAPI image-generation endpoint; original text APIs are preserved."""
+"""FastAPI endpoints for text, classification, and image generation."""
 from io import BytesIO
+from threading import Lock
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Query, Response, File, UploadFile
 from pydantic import BaseModel, Field
 from app.bigram_model import BigramModel
 
-app = FastAPI(title="APAN 5560 Assignment 3", description="MNIST GAN image generation")
+app = FastAPI(title="APAN 5560 Assignment 4", description="GAN, diffusion, and energy-based image generation")
+cifar_inference_lock = Lock()
 corpus = [
     "The Count of Monte Cristo is a novel written by Alexandre Dumas. "
     "It tells the story of Edmond Dantes, who is falsely imprisoned and later seeks revenge.",
@@ -23,7 +26,12 @@ class EmbeddingRequest(BaseModel):
 
 @app.get("/")
 def root():
-    return {"message": "Assignment 3 API", "image_endpoint": "/generate-image"}
+    return {
+        "message": "Assignment 4 API",
+        "image_endpoint": "/generate-image",
+        "diffusion_endpoint": "/generate-image/diffusion",
+        "ebm_endpoint": "/generate-image/ebm",
+    }
 
 @app.post("/generate")
 def generate_text(request: TextGenerationRequest):
@@ -69,3 +77,24 @@ def classify_image(file: UploadFile = File(...)):
         raise HTTPException(status_code=503, detail="Trained model missing; run python train.py")
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
         raise HTTPException(status_code=400, detail="Upload a valid image")
+
+
+@app.get("/generate-image/{model}", responses={200: {"content": {"image/png": {}}}},
+         response_class=Response)
+def generate_cifar_image(
+    model: Literal["diffusion", "ebm"],
+    count: int = Query(default=1, ge=1, le=16),
+    seed: int | None = Query(default=None, ge=0, le=2**63 - 1),
+):
+    """Generate 32×32 RGB CIFAR-10 samples and return a PNG or grid."""
+    from app.generation import generate_cifar_image as generate
+
+    try:
+        with cifar_inference_lock:
+            image = generate(model, count=count, seed=seed)
+    except FileNotFoundError:
+        raise HTTPException(status_code=503, detail=f"Missing weights. Run train_cifar.py {model}.")
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return Response(output.getvalue(), media_type="image/png",
+                    headers={"Content-Disposition": f'inline; filename="{model}.png"'})

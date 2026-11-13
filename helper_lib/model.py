@@ -2,6 +2,8 @@
 import torch
 from torch import nn
 
+from .image_models import DiffusionUNet, EnergyModel
+
 LATENT_DIM = 100
 
 class Generator(nn.Module):
@@ -58,6 +60,9 @@ class GAN(nn.Module):
 
 
 def get_model(model_name):
-    if model_name.upper() == "GAN":
-        return GAN()
-    raise ValueError("This assignment implements GAN; request get_model('GAN')")
+    models = {"GAN": GAN, "DIFFUSION": DiffusionUNet, "EBM": EnergyModel}
+    try:
+        model_class = models[model_name.upper()]
+    except KeyError:
+        raise ValueError("Choose GAN, Diffusion, or EBM") from None
+    return model_class()

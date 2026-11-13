@@ -3,3 +3,5 @@
 data
 __pycache__
 models/training_checkpoint.pt
+
+models/*.tmp

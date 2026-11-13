@@ -1,98 +1,44 @@
-# APAN 5560 Assignment 3 - MNIST GAN
+# APAN 5560 · Assignment 4
 
-Repository: https://github.com/Haozhe07/APAN-5560-Assignment-3
-
-An unconditional GAN generates 28 x 28 grayscale handwritten digits. The generator
-and discriminator match Assignment3.pdf. The helper library follows the Module 6 activity:
-
-- `helper_lib/model.py`: Generator, Discriminator, GAN bundle and `get_model("GAN")`.
-- `helper_lib/trainer.py`: `train_gan(model, data_loader, criterion, optimizer, device, epochs)`.
-- `helper_lib/generator.py`: `generate_samples(model, device, num_samples)` returns a PIL image grid.
-- `app/main.py`: FastAPI integration; existing text, embedding and CIFAR-10 endpoints are preserved.
+This project extends the Module 6 GAN helper library and FastAPI application with two unconditional CIFAR-10 image generators. The Docker image bundles both trained checkpoints. See `docs/Assignment4_Theory_Answers.pdf` for the worked theory answers.
 
 ## Run with Docker
 
-```sh
-docker build -t apan5560-assignment3 .
-docker run --rm -p 127.0.0.1:8000:80 apan5560-assignment3
-```
-
-Open http://localhost:8000/docs, or directly view a generated image:
-http://localhost:8000/generate-image?count=16&seed=42
+From the repository root:
 
 ```sh
-curl --fail 'http://localhost:8000/generate-image?count=16&seed=42' --output digits.png
+docker build -t apan5560-assignment4 .
+docker run --rm -p 8000:80 apan5560-assignment4
 ```
 
-GET `/generate-image` returns `image/png`. `count` is 1-64 (default 1), and
-optional `seed` is 0 through 2^63-1. One sample is a 28 x 28 PNG; multiple samples
-are arranged in a grid. A repeated seed produces the same noise and image in the
-same runtime. Invalid parameters return 422; missing trained weights return 503.
-This is an unconditional GAN, so it does not support choosing a digit label.
-Some generated samples can be ambiguous; GAN losses do not measure classification accuracy.
-
-The Docker image contains the trained generator. It does not download MNIST or
-train a model at startup. CPU-only PyTorch wheels are used on Linux.
-
-## Local run
-
-Install Python 3.13 and uv, then:
+Open http://localhost:8000/docs or request images directly:
 
 ```sh
-uv sync --frozen
-uv run python -m spacy download en_core_web_lg
-uv run fastapi run app/main.py --port 8000
+curl -fsS 'http://localhost:8000/generate-image/diffusion?count=16&seed=42' -o diffusion.png
+curl -fsS 'http://localhost:8000/generate-image/ebm?count=16&seed=42' -o ebm.png
 ```
 
-The spaCy download supports the preserved `/embedding` endpoint; GAN generation
-works independently of that endpoint. Other preserved routes are POST `/generate`
-and POST `/classify` (CIFAR-10 image upload).
+Both endpoints return `image/png`. A count of 1 returns a 32 × 32 RGB image. Counts 2–16 return a tiled image. A fixed seed reproduces the output for a given model, count, and runtime. The Module 6 MNIST GAN remains available at `GET /generate-image`.
 
-## Included training run
+## Architecture and gradients
 
-The included generator was trained for **10 epochs on all 60,000 training images**.
-Fixed-noise grids from each epoch are in `examples/epoch_01.png` through
-`examples/epoch_10.png`. The local checkpoint recovery was exercised before the
-last two epochs. No digit labels are used to train this unconditional GAN.
+- **Diffusion.** The U-Net takes a noisy RGB image and a sinusoidal timestep embedding. It uses two encoder resolutions with matching decoder skip connections and predicts an RGB noise tensor. Training minimizes MSE against the sampled Gaussian noise. Generation starts from standard Gaussian noise and runs all 100 reverse DDPM steps using the same cosine schedule.
+- **Energy model.** The CNN returns one scalar per image. Training lowers the energy of real images relative to negatives drawn using Langevin dynamics and a replay buffer. A squared-energy penalty keeps energy magnitudes in check. At each Langevin step, the image is detached, marked `requires_grad=True`, and updated with its input gradient from `torch.autograd.grad`. The sampler adds noise and clamps pixels to the training range. During training, the final negative images are detached before computing the parameter loss. During serving, the model parameters are frozen.
+- **Integration.** `helper_lib.model.get_model` constructs the models. `helper_lib.trainer` exposes their training loops, and `helper_lib.generator.generate_samples` returns a PIL image for all three generators. FastAPI loads CPU checkpoints on demand.
 
 ## Reproduce training
 
-```sh
-uv run python train.py --epochs 10
-```
-
-All 60,000 MNIST training images are normalized from [0,255] to [-1,1], matching
-the generator's Tanh output. The training script calls the helper-library trainer.
-Adam is used for both networks (learning rate 0.0002, betas 0.5/0.999), with binary
-cross-entropy, batch size 256, and seed 42. Discriminator outputs are probabilities
-using Sigmoid, so BCELoss is used rather than BCEWithLogitsLoss. During the
-D update, generated images are detached. During the G update, discriminator
-parameters are frozen while gradients still flow through D to G.
-
-`models/generator.pt` contains the inference weights; `models/metrics.json`
-records actual epoch losses and times. Sample grids for fixed noise are saved
-under `examples/`. Resume an interrupted run with `--resume`; the local training
-checkpoint includes optimizer and RNG states and is excluded from Git/Docker.
-GPU training is not required. Generated samples use evaluation mode so BatchNorm
-uses stored statistics during inference.
-
-## Verification
+Install the project's Python 3.13 dependencies with `uv sync --frozen`. Then run:
 
 ```sh
-uv run python verify.py
+uv run --frozen python train_cifar.py diffusion --steps 3500 --batch-size 48 --seed 42 --threads 3
+uv run --frozen python train_cifar.py ebm --steps 1800 --batch-size 48 --seed 42 --threads 3
 ```
 
-Checks include exact convolution settings, network output ranges/shapes, updates
-to both networks, finite training losses, evaluation BatchNorm, PNG output,
-seed repeatability, grid dimensions, invalid request handling, missing weights,
-and preserved text/CNN routes.
+The script downloads the CIFAR-10 training split by default. To use an extracted CIFAR-10 PNG mirror, add `--image-folder --data /path/to/cifar10/train`. The supplied checkpoints used the 50,000-image PNG mirror with horizontal flips and channel-wise scaling to [−1, 1]. Training metrics are in `models/diffusion_metrics.json` and `models/ebm_metrics.json`. The EBM uses 12 Langevin steps per negative batch and 60 at inference. Example output grids in `examples/` show the qualitative results of these small CPU-trained models.
 
-The written theory answers are in `docs/Assignment3_Theory_Answers.pdf` and
-`theory_answers.md`. Calculations show all steps; conceptual answers are concise.
+## Local server
 
-## Actual HTTP-generated sample
-
-The following image was downloaded from the running Docker API with
-`/generate-image?count=64&seed=42` after the ten-epoch training run.
-
-![Generated MNIST digits](examples/api_samples.png)
+```sh
+uv run --frozen fastapi run app/main.py --port 8000
+```

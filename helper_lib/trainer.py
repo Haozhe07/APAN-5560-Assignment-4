@@ -1,6 +1,8 @@
 """Alternating discriminator/generator updates used by train.py."""
 import time
 import torch
+
+from .image_training import train_diffusion, train_ebm
 from .model import LATENT_DIM
 
 

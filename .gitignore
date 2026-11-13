@@ -4,3 +4,5 @@ __pycache__/
 data/
 .DS_Store
 models/training_checkpoint.pt
+
+models/*.tmp
