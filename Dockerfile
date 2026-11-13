@@ -4,7 +4,7 @@ WORKDIR /code
 ENV OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
-RUN uv run --frozen python -m spacy download en_core_web_lg
+RUN uv pip install --no-deps https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
 COPY app ./app
 COPY helper_lib ./helper_lib
 COPY models/generator.pt models/cnn_cifar10.pt models/diffusion.pt models/ebm.pt ./models/
